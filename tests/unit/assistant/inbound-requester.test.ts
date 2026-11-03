@@ -2,20 +2,25 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import {
   parseBloodGroup,
   resolveLocation,
+  isFindDonorsIntent,
   parsePatientDetails,
   handleInboundRequesterWhatsApp,
 } from '@/server/assistant/inbound-requester';
 import { generateRequestAccessToken, verifyRequestAccessToken } from '@/server/security/signatures';
 
+// In-memory store for mocked app_settings and sessions
+const mockSettings = new Map<string, any>();
+
 // Mock Supabase admin
 vi.mock('@/server/supabase-admin', () => ({
   getSupabaseAdmin: vi.fn(() => ({
     from: vi.fn((table: string) => ({
-      select: vi.fn(() => ({
-        eq: vi.fn(() => ({
+      select: vi.fn((columns?: string) => ({
+        eq: vi.fn((field: string, val: any) => ({
           single: vi.fn(async () => {
             if (table === 'app_settings') {
-              return { data: null };
+              const stored = mockSettings.get(val);
+              return { data: stored ? { value: stored } : null };
             }
             if (table === 'requests') {
               return {
@@ -68,7 +73,12 @@ vi.mock('@/server/supabase-admin', () => ({
       update: vi.fn(() => ({
         eq: vi.fn(async () => ({ error: null })),
       })),
-      upsert: vi.fn(async () => ({ error: null })),
+      upsert: vi.fn(async (payload: any) => {
+        if (table === 'app_settings' && payload?.key) {
+          mockSettings.set(payload.key, payload.value);
+        }
+        return { error: null };
+      }),
       insert: vi.fn(() => ({
         select: vi.fn(() => ({
           single: vi.fn(async () => ({
@@ -170,11 +180,35 @@ describe('Inbound Requester Assistant & Tokens', () => {
     });
   });
 
+  describe('isFindDonorsIntent', () => {
+    it('matches exact action id and titles with emojis', () => {
+      expect(isFindDonorsIntent('action:find_donors')).toBe(true);
+      expect(isFindDonorsIntent('🚀 Find Donors Now')).toBe(true);
+      expect(isFindDonorsIntent('find donors')).toBe(true);
+      expect(isFindDonorsIntent('yes find donor')).toBe(true);
+      expect(isFindDonorsIntent('alert donors')).toBe(true);
+    });
+
+    it('matches affirmative response when in ready state', () => {
+      expect(isFindDonorsIntent('yes', 'ready')).toBe(true);
+      expect(isFindDonorsIntent('ok', 'ready')).toBe(true);
+      expect(isFindDonorsIntent('start', 'ready')).toBe(true);
+      expect(isFindDonorsIntent('no', 'ready')).toBe(false);
+    });
+  });
+
   describe('parsePatientDetails', () => {
     it('parses comma-separated patient name, hospital, and age', () => {
       const details = parsePatientDetails('Ravi Kumar, GGH Rajahmundry, 35');
       expect(details.patientName).toBe('Ravi Kumar');
       expect(details.hospitalName).toBe('GGH Rajahmundry');
+      expect(details.age).toBe(35);
+    });
+
+    it('parses labeled format with Patient, Hospital, Age', () => {
+      const details = parsePatientDetails('Patient: Ravi Kumar, Hospital: Apollo Hospital, Age: 35');
+      expect(details.patientName).toBe('Ravi Kumar');
+      expect(details.hospitalName).toBe('Apollo Hospital');
       expect(details.age).toBe(35);
     });
 

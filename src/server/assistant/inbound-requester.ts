@@ -220,6 +220,63 @@ export async function getOrCreateRequesterUser(phoneE164: string): Promise<strin
 }
 
 /**
+ * Determines whether user message expresses intent to find / alert donors
+ */
+export function isFindDonorsIntent(raw: string, step?: string): boolean {
+  if (!raw) return false;
+  if (raw === 'action:find_donors') return true;
+
+  const clean = raw
+    .toLowerCase()
+    .replace(/[^\w\s]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+
+  // Direct keyword matching
+  if (
+    clean.includes('find donor') ||
+    clean.includes('find donors') ||
+    clean.includes('alert donor') ||
+    clean.includes('alert donors') ||
+    clean.includes('call donor') ||
+    clean.includes('call donors') ||
+    clean.includes('need donor') ||
+    clean.includes('need donors') ||
+    clean.includes('get donor') ||
+    clean.includes('get donors') ||
+    clean.includes('start outreach') ||
+    clean.includes('contact donor') ||
+    clean.includes('search donor') ||
+    clean === 'find' ||
+    clean === 'donors' ||
+    clean === 'donor' ||
+    clean === '1'
+  ) {
+    return true;
+  }
+
+  // Affirmative responses when prompted
+  if (step === 'ready' || step === 'awaiting_patient_details') {
+    if (
+      clean === 'yes' ||
+      clean === 'yes please' ||
+      clean === 'ok' ||
+      clean === 'okay' ||
+      clean === 'sure' ||
+      clean === 'proceed' ||
+      clean === 'start' ||
+      clean === 'do it' ||
+      clean === 'alert' ||
+      clean === 'call'
+    ) {
+      return true;
+    }
+  }
+
+  return false;
+}
+
+/**
  * Parses user input into patient name, hospital name, and age
  */
 export function parsePatientDetails(raw: string): {
@@ -227,32 +284,63 @@ export function parsePatientDetails(raw: string): {
   hospitalName?: string;
   age?: number;
 } {
-  const parts = raw.split(/[,;\n]+/).map((s) => s.trim()).filter(Boolean);
-  let patientName = '';
-  let hospitalName = '';
-  let age = 30;
+  let cleaned = raw.trim();
 
-  if (parts.length >= 2) {
-    patientName = parts[0];
-    for (let i = 1; i < parts.length; i++) {
-      const num = parseInt(parts[i].replace(/\D/g, ''), 10);
-      if (num && num > 0 && num <= 120 && parts[i].length <= 4) {
-        age = num;
-      } else if (!hospitalName) {
-        hospitalName = parts[i];
-      }
-    }
-  } else {
-    const match = raw.match(/^([a-zA-Z\s]+)\s+(?:at|in|hospital)\s+(.+)$/i);
-    if (match) {
-      patientName = match[1].trim();
-      hospitalName = match[2].trim();
-    } else {
-      patientName = raw.trim();
+  // 1. Extract age if present (e.g., "35 yrs", "age: 35", ", 35", "35 years old")
+  let age = 30;
+  const ageMatch = cleaned.match(/(?:age[:\s]*|,\s*|\s+)(\d{1,3})\s*(?:years?|yrs?|old)?\b/i);
+  if (ageMatch) {
+    const num = parseInt(ageMatch[1], 10);
+    if (num > 0 && num <= 120) {
+      age = num;
+      // Strip matched age token
+      cleaned = cleaned.replace(ageMatch[0], ' ').trim();
     }
   }
 
-  return { patientName, hospitalName: hospitalName || undefined, age };
+  // 2. Explicit labeled format: "Patient: Ravi, Hospital: Apollo"
+  const pMatch = cleaned.match(/(?:patient(?:\s*name)?|name)\s*[:=-]\s*([^,;\n]+)/i);
+  const hMatch = cleaned.match(/(?:hospital(?:\s*name)?|clinic|centre)\s*[:=-]\s*([^,;\n]+)/i);
+
+  if (pMatch) {
+    const pName = pMatch[1].trim().replace(/^[:\s-]+/, '');
+    const hName = hMatch ? hMatch[1].trim().replace(/^[:\s-]+/, '') : undefined;
+    return {
+      patientName: pName,
+      hospitalName: hName || undefined,
+      age,
+    };
+  }
+
+  // 3. Comma / Semicolon / Newline split
+  const parts = cleaned.split(/[,;\n]+/).map((s) => s.trim().replace(/^[:\s-]+/, '')).filter(Boolean);
+
+  if (parts.length >= 2) {
+    const pName = parts[0].replace(/^(?:patient|name)[:\s]*/i, '').trim();
+    const hName = parts[1].replace(/^(?:hospital)[:\s]*/i, '').trim();
+    return {
+      patientName: pName,
+      hospitalName: hName || undefined,
+      age,
+    };
+  }
+
+  // 4. Prose pattern: "Ravi at Apollo Hospital" or "Ravi in GGH Hospital"
+  const atMatch = cleaned.match(/^([a-zA-Z\s.]+)\s+(?:at|in|hospital)\s+(.+)$/i);
+  if (atMatch) {
+    return {
+      patientName: atMatch[1].replace(/^(?:patient|name)[:\s]*/i, '').trim(),
+      hospitalName: atMatch[2].replace(/^(?:hospital)[:\s]*/i, '').trim(),
+      age,
+    };
+  }
+
+  // 5. Standalone patient name
+  return {
+    patientName: cleaned.replace(/^(?:patient|name)[:\s]*/i, '').trim(),
+    hospitalName: undefined,
+    age,
+  };
 }
 
 /**
@@ -342,9 +430,14 @@ export async function handleInboundRequesterWhatsApp(args: {
   const lowerInput = rawInput.toLowerCase();
 
   // 1. Reset check: "hi", "hello", "help", "start", "restart", "new"
-  const isResetWord = ['hi', 'hello', 'hey', 'start', 'restart', 'help', 'new', 'need blood', 'blood'].includes(lowerInput);
+  const isResetWord = ['hi', 'hello', 'hey', 'start', 'restart', 'help', 'new', 'need blood', 'blood'].some(
+    (w) => lowerInput === w || lowerInput.startsWith(`${w} `) || lowerInput.startsWith(`${w},`) || lowerInput.includes('need blood')
+  );
   if (isResetWord && session.step !== 'awaiting_location') {
     session.step = 'awaiting_group';
+    session.patient_name = undefined;
+    session.hospital_name = undefined;
+    session.patient_age = undefined;
     await saveRequesterSession(session);
 
     await sendWhatsAppInteractive({
@@ -363,20 +456,15 @@ export async function handleInboundRequesterWhatsApp(args: {
     return true;
   }
 
-  // 2. Donor Dispatch Action (Triggered from button click or text)
-  if (
-    rawInput === 'action:find_donors' ||
-    lowerInput === 'find donors' ||
-    lowerInput === 'alert donors' ||
-    lowerInput === 'find donors now'
-  ) {
-    const supabase = getSupabaseAdmin();
+  // 2. Donor Dispatch Action: Triggered from button click ("action:find_donors", "🚀 Find Donors Now") or text
+  if (isFindDonorsIntent(rawInput, session.step)) {
     let reqId = session.request_id;
 
     if (!reqId) {
+      const supabase = getSupabaseAdmin();
       const { data: latestReq } = await supabase
         .from('requests')
-        .select('*')
+        .select('id')
         .eq('hospital_phone', senderPhone)
         .order('created_at', { ascending: false })
         .limit(1)
@@ -388,9 +476,11 @@ export async function handleInboundRequesterWhatsApp(args: {
     }
 
     if (!reqId) {
+      session.step = 'awaiting_group';
+      await saveRequesterSession(session);
       await sendWhatsAppText({
         toE164: senderPhone,
-        text: `Please tell us what blood group is needed first (e.g. *O+*, *A+*, *B+*) so we can alert matching donors.`,
+        text: `Please select or reply with the blood group needed first (e.g. *O+*, *A+*, *B+*).`,
       });
       return true;
     }
@@ -402,10 +492,10 @@ export async function handleInboundRequesterWhatsApp(args: {
       toE164: senderPhone,
       text:
         `📝 *Patient & Hospital Details for Donors:*\n\n` +
-        `To dispatch real alerts to donors, please reply with the patient name, hospital, and age:\n` +
+        `To alert nearby volunteer donors with accurate emergency details, please reply with the patient name, hospital, and age:\n\n` +
         `👉 *Patient Name, Hospital Name, Age*\n\n` +
         `*Example:*\n` +
-        `\`Ramesh Kumar, GGH Hospital Rajahmundry, 35\``,
+        `\`Ravi Kumar, GGH Hospital Rajahmundry, 35\``,
     });
     return true;
   }
@@ -416,7 +506,7 @@ export async function handleInboundRequesterWhatsApp(args: {
     if (!details.patientName || details.patientName.length < 2) {
       await sendWhatsAppText({
         toE164: senderPhone,
-        text: `Please reply with the patient name and hospital (e.g. *Ramesh Kumar, Apollo Hospital, 35*):`,
+        text: `Please reply with the patient name and hospital (e.g. *Ravi Kumar, Apollo Hospital, 35*):`,
       });
       return true;
     }
@@ -456,6 +546,7 @@ export async function handleInboundRequesterWhatsApp(args: {
       });
     }
 
+    // Hospital name was not in the single reply, ask for hospital name
     session.patient_name = details.patientName;
     session.patient_age = details.age || 30;
     session.step = 'awaiting_hospital_name';
@@ -475,7 +566,20 @@ export async function handleInboundRequesterWhatsApp(args: {
     const hospitalName = rawInput.replace(/[,;].*$/, '').trim();
     const patientName = session.patient_name || 'Emergency Patient';
     const age = session.patient_age || 30;
-    const reqId = session.request_id;
+    let reqId = session.request_id;
+
+    if (!reqId) {
+      const supabase = getSupabaseAdmin();
+      const { data: latestReq } = await supabase
+        .from('requests')
+        .select('id')
+        .eq('hospital_phone', senderPhone)
+        .order('created_at', { ascending: false })
+        .limit(1)
+        .single();
+      reqId = latestReq?.id;
+      if (reqId) session.request_id = reqId;
+    }
 
     if (!reqId) {
       session.step = 'awaiting_group';
@@ -493,7 +597,7 @@ export async function handleInboundRequesterWhatsApp(args: {
     });
   }
 
-  // 3. Step: Awaiting Blood Group
+  // 3. Step: Blood Group Selection / Change
   const parsedGroup = parseBloodGroup(rawInput.replace(/^group:/, ''));
   if (parsedGroup) {
     session.blood_group = parsedGroup;
@@ -511,8 +615,9 @@ export async function handleInboundRequesterWhatsApp(args: {
     return true;
   }
 
-  // 4. Step: Awaiting Location (or user provided location)
-  if (session.step === 'awaiting_location' || location || text) {
+  // 4. Step: Awaiting Location (or explicit GPS location received or known city mentioned)
+  const isCityName = Object.keys(KNOWN_LOCATIONS).some((k) => lowerInput.includes(k));
+  if (session.step === 'awaiting_location' || Boolean(location) || isCityName) {
     const loc = await resolveLocation({ text, location });
     const bloodGroup = session.blood_group || 'O+';
 
@@ -589,6 +694,34 @@ export async function handleInboundRequesterWhatsApp(args: {
       ],
     });
 
+    return true;
+  }
+
+  // 5. Handling at "ready" step: If user types patient details directly
+  if (session.step === 'ready' && rawInput) {
+    const details = parsePatientDetails(rawInput);
+    if (details.patientName && details.hospitalName && session.request_id) {
+      return await triggerDonorOutreach({
+        senderPhone,
+        reqId: session.request_id,
+        session,
+        patientName: details.patientName,
+        hospitalName: details.hospitalName,
+        age: details.age || 30,
+      });
+    }
+
+    // Default friendly prompt if user typed something else while ready
+    await sendWhatsAppInteractive({
+      toE164: senderPhone,
+      bodyText:
+        `Would you like to alert nearby volunteer donors?\n\n` +
+        `Tap *🚀 Find Donors Now* below, or reply with the patient name, hospital, and age (e.g. *Ravi Kumar, GGH Rajahmundry, 35*).`,
+      buttons: [
+        { id: 'action:find_donors', title: '🚀 Find Donors Now' },
+        { id: 'group:O+', title: 'Change Blood Group' },
+      ],
+    });
     return true;
   }
 
