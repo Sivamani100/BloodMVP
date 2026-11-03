@@ -5,6 +5,8 @@ import { BloodGroup } from '@/lib/constants';
 import {
   getNearbyBloodBanks,
   getOrCreateRequesterUser,
+  getRequesterSession,
+  saveRequesterSession,
 } from '@/server/assistant/inbound-requester';
 import { generateRequestAccessToken } from '@/server/security/signatures';
 import { sendWhatsAppText } from '@/server/providers/whatsapp';
@@ -62,7 +64,7 @@ export async function POST(req: NextRequest) {
           units_needed: 1,
           urgency: 'now',
           needed_by: new Date(Date.now() + 6 * 3600 * 1000).toISOString(),
-          hospital_name: topBank?.name || 'Government Teaching General Hospital',
+          hospital_name: topBank?.name || 'Government General Hospital',
           hospital_area: locationName,
           hospital_geo: `POINT(${lng} ${lat})`,
           hospital_phone: callerPhone,
@@ -78,15 +80,29 @@ export async function POST(req: NextRequest) {
         const token = generateRequestAccessToken(newRequest.id);
         liveUrl = `${env.PUBLIC_APP_URL}/r/${newRequest.id}?token=${token}`;
 
-        // Immediately send text / WhatsApp message to caller with live URL
+        // Link caller's WhatsApp session to this request awaiting patient details
+        const session = await getRequesterSession(callerPhone);
+        session.request_id = newRequestId;
+        session.blood_group = selectedGroup;
+        session.step = 'awaiting_patient_details';
+        session.lat = lat;
+        session.lng = lng;
+        session.location_name = locationName;
+        await saveRequesterSession(session);
+
+        // Immediately send WhatsApp message to caller with live URL and details prompt
         await sendWhatsAppText({
           toE164: callerPhone,
           text:
-            `🩸 *Blood Emergency Request Live*\n\n` +
-            `Group: *${selectedGroup}*\n` +
-            `Top Blood Bank: *${topBank?.name}* (${Number(topBank?.distance_km).toFixed(1)} km)\n\n` +
+            `🩸 *Blood Emergency Request Live (via Phone Helpline)*\n\n` +
+            `• Blood Group: *${selectedGroup}*\n` +
+            `• Nearest Blood Centre: *${topBank?.name}* (${Number(topBank?.distance_km).toFixed(1)} km)\n\n` +
             `👉 *Tap to view blood banks & live donor tracker:*\n${liveUrl}\n\n` +
-            `Reply *FIND DONORS* to start automated alerts to registered donors.`,
+            `🚨 *To alert nearby volunteer donors with accurate emergency details:*\n` +
+            `Please reply to this WhatsApp message with:\n` +
+            `👉 *Patient Name, Hospital Name, Age*\n` +
+            `*(Example: \`Ravi Kumar, GGH Rajahmundry, 35\`)*\n\n` +
+            `Our dispatch engine will immediately call and message compatible donors!`,
         });
       }
     } catch (err) {
@@ -99,16 +115,9 @@ export async function POST(req: NextRequest) {
 <Response>
   <Say voice="Polly.Aditi" language="en-IN">
     We have located ${hospitalNameSpeech} with ${selectedGroup} blood units available.
-    We have just sent the direct link to your phone via message.
-  </Say>
-  <Gather numDigits="1" action="/api/webhooks/twilio/voice/inbound/step?s=dispatch&amp;r=${newRequestId}" method="POST" timeout="7">
-    <Say voice="Polly.Aditi" language="en-IN">
-      To start alerting nearby volunteer donors immediately, press 1.
-      Otherwise, you can hang up and open the message on your phone.
-    </Say>
-  </Gather>
-  <Say voice="Polly.Aditi" language="en-IN">
-    Thank you for calling Blood Emergency. Please check your phone messages. Goodbye.
+    We have sent the direct link and hospital details to your phone on WhatsApp.
+    To alert compatible volunteer donors, please open WhatsApp on your phone and reply with your patient and hospital name.
+    Thank you for calling Blood Emergency. Goodbye.
   </Say>
   <Hangup/>
 </Response>`;

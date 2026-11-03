@@ -142,12 +142,15 @@ describe('Inbound Requester Assistant & Tokens', () => {
       expect(parseBloodGroup('A+')).toBe('A+');
       expect(parseBloodGroup('b negative')).toBe('B-');
       expect(parseBloodGroup('ab+ve')).toBe('AB+');
+      expect(parseBloodGroup('Hi I need O+ blood urgently')).toBe('O+');
+      expect(parseBloodGroup('patient requires AB-')).toBe('AB-');
     });
 
     it('returns null for invalid blood group strings', () => {
       expect(parseBloodGroup('hello')).toBeNull();
       expect(parseBloodGroup('12345')).toBeNull();
       expect(parseBloodGroup('XYZ')).toBeNull();
+      expect(parseBloodGroup('hi i need blood')).toBeNull();
     });
   });
 
@@ -161,22 +164,21 @@ describe('Inbound Requester Assistant & Tokens', () => {
         },
       });
 
-      expect(loc.lat).toBe(16.9891);
-      expect(loc.lng).toBe(82.2475);
-      expect(loc.name).toBe('Kakinada City');
+      expect(loc?.lat).toBe(16.9891);
+      expect(loc?.lng).toBe(82.2475);
+      expect(loc?.name).toBe('Kakinada City');
     });
 
     it('resolves city names from text matching known locations', async () => {
       const loc = await resolveLocation({ text: 'I am near Rajahmundry hospital' });
-      expect(loc.lat).toBe(17.0005);
-      expect(loc.lng).toBe(81.804);
-      expect(loc.name).toContain('Rajahmundry');
+      expect(loc?.lat).toBe(17.0005);
+      expect(loc?.lng).toBe(81.804);
+      expect(loc?.name).toContain('Rajahmundry');
     });
 
-    it('falls back gracefully to default emergency hub if unknown', async () => {
+    it('returns null if location cannot be recognized', async () => {
       const loc = await resolveLocation({ text: 'unknown village area' });
-      expect(loc.lat).toBe(17.0005);
-      expect(loc.lng).toBe(81.804);
+      expect(loc).toBeNull();
     });
   });
 

@@ -30,13 +30,39 @@ const KNOWN_LOCATIONS: Record<string, { lat: number; lng: number; name: string }
   rajahmundry: { lat: 17.0005, lng: 81.804, name: 'Rajahmundry, East Godavari' },
   rajamahendravaram: { lat: 17.0005, lng: 81.804, name: 'Rajahmundry, East Godavari' },
   'east godavari': { lat: 17.0005, lng: 81.804, name: 'East Godavari District' },
+  'west godavari': { lat: 16.7107, lng: 81.0952, name: 'West Godavari District' },
   kakinada: { lat: 16.9891, lng: 82.2475, name: 'Kakinada' },
+  amalapuram: { lat: 16.5787, lng: 82.0061, name: 'Amalapuram' },
+  mandapeta: { lat: 16.8672, lng: 81.9311, name: 'Mandapeta' },
+  samalkot: { lat: 17.0531, lng: 82.1695, name: 'Samalkot' },
+  samalkota: { lat: 17.0531, lng: 82.1695, name: 'Samalkot' },
+  tuni: { lat: 17.3582, lng: 82.5516, name: 'Tuni' },
+  peddapuram: { lat: 17.0784, lng: 82.1384, name: 'Peddapuram' },
+  eluru: { lat: 16.7107, lng: 81.0952, name: 'Eluru' },
+  bhimavaram: { lat: 16.5449, lng: 81.5212, name: 'Bhimavaram' },
+  tanuku: { lat: 16.7565, lng: 81.6811, name: 'Tanuku' },
+  palakollu: { lat: 16.5165, lng: 81.7297, name: 'Palakollu' },
+  tadepalligudem: { lat: 16.8143, lng: 81.5273, name: 'Tadepalligudem' },
+  narsapuram: { lat: 16.4384, lng: 81.7011, name: 'Narsapuram' },
   visakhapatnam: { lat: 17.6868, lng: 83.2185, name: 'Visakhapatnam' },
   vizag: { lat: 17.6868, lng: 83.2185, name: 'Visakhapatnam' },
+  anakapalle: { lat: 17.6896, lng: 83.0024, name: 'Anakapalle' },
+  vizianagaram: { lat: 18.1067, lng: 83.3956, name: 'Vizianagaram' },
+  srikakulam: { lat: 18.2969, lng: 83.8968, name: 'Srikakulam' },
   vijayawada: { lat: 16.5062, lng: 80.648, name: 'Vijayawada' },
   guntur: { lat: 16.3067, lng: 80.4365, name: 'Guntur' },
+  tenali: { lat: 16.2437, lng: 80.6400, name: 'Tenali' },
+  ongole: { lat: 15.5057, lng: 80.0499, name: 'Ongole' },
+  nellore: { lat: 14.4426, lng: 79.9865, name: 'Nellore' },
   tirupati: { lat: 13.6288, lng: 79.4192, name: 'Tirupati' },
+  kurnool: { lat: 15.8281, lng: 78.0373, name: 'Kurnool' },
+  kadapa: { lat: 14.4673, lng: 78.8242, name: 'Kadapa' },
+  anantapur: { lat: 14.6819, lng: 77.6006, name: 'Anantapur' },
   hyderabad: { lat: 17.385, lng: 78.4867, name: 'Hyderabad' },
+  secunderabad: { lat: 17.4399, lng: 78.4983, name: 'Secunderabad' },
+  warangal: { lat: 17.9689, lng: 79.5941, name: 'Warangal' },
+  khammam: { lat: 17.2473, lng: 80.1514, name: 'Khammam' },
+  karimnagar: { lat: 18.4386, lng: 79.1288, name: 'Karimnagar' },
   bangalore: { lat: 12.9716, lng: 77.5946, name: 'Bangalore' },
   bengaluru: { lat: 12.9716, lng: 77.5946, name: 'Bangalore' },
   chennai: { lat: 13.0827, lng: 80.2707, name: 'Chennai' },
@@ -79,7 +105,19 @@ export function parseBloodGroup(raw: string): BloodGroup | null {
     'AB-VE': 'AB-',
   };
 
-  return map[clean] || null;
+  if (map[clean]) return map[clean];
+
+  // Regex extraction from sentences (e.g. "I need O+ blood urgently" or "blood group is AB-")
+  const match = raw.match(/(?:^|\s|[,\.;:])(O\+|O-|A\+|A-|B\+|B-|AB\+|AB-|O\s*POSITIVE|O\s*NEGATIVE|A\s*POSITIVE|A\s*NEGATIVE|B\s*POSITIVE|B\s*NEGATIVE|AB\s*POSITIVE|AB\s*NEGATIVE|O\+VE|O-VE|A\+VE|A-VE|B\+VE|B-VE|AB\+VE|AB-VE)(?:$|\s|[,\.;:])/i);
+  if (match) {
+    const extracted = match[1].toUpperCase().replace(/\s+/g, '');
+    if (BLOOD_GROUPS.includes(extracted as BloodGroup)) {
+      return extracted as BloodGroup;
+    }
+    if (map[extracted]) return map[extracted];
+  }
+
+  return null;
 }
 
 /**
@@ -127,11 +165,12 @@ export async function saveRequesterSession(session: InboundRequesterSession): Pr
 
 /**
  * Resolves location from WhatsApp GPS pin or user text
+ * Returns null if location cannot be recognized from the input (no silent guessing)
  */
 export async function resolveLocation(params: {
   text?: string | null;
   location?: { latitude: number; longitude: number; name?: string; address?: string } | null;
-}): Promise<{ lat: number; lng: number; name: string }> {
+}): Promise<{ lat: number; lng: number; name: string } | null> {
   // 1. Direct GPS Location from WhatsApp pin
   if (params.location && params.location.latitude && params.location.longitude) {
     return {
@@ -151,8 +190,8 @@ export async function resolveLocation(params: {
     }
   }
 
-  // 3. Fallback: Rajahmundry (default East Godavari hub)
-  return KNOWN_LOCATIONS.rajahmundry;
+  // Do NOT guess a fallback silently — return null so user is prompted clearly
+  return null;
 }
 
 /**
@@ -429,23 +468,57 @@ export async function handleInboundRequesterWhatsApp(args: {
   const rawInput = (buttonPayload || text || '').trim();
   const lowerInput = rawInput.toLowerCase();
 
-  // 1. Reset check: "hi", "hello", "help", "start", "restart", "new"
-  const isResetWord = ['hi', 'hello', 'hey', 'start', 'restart', 'help', 'new', 'need blood', 'blood'].some(
-    (w) => lowerInput === w || lowerInput.startsWith(`${w} `) || lowerInput.startsWith(`${w},`) || lowerInput.includes('need blood')
+  // 1. Reset check: "hi", "hello", "help", "start", "restart", "new", "need blood", "emergency"
+  const isResetWord = ['hi', 'hello', 'hey', 'start', 'restart', 'help', 'new', 'need blood', 'blood', 'emergency'].some(
+    (w) => lowerInput === w || lowerInput.startsWith(`${w} `) || lowerInput.startsWith(`${w},`) || lowerInput.includes('need blood') || lowerInput.includes('emergency')
   );
-  if (isResetWord && session.step !== 'awaiting_location') {
+
+  // If user says "hi" or sends a greeting/reset word, or if session has no step:
+  if (isResetWord || !session.step || session.step === 'dispatched') {
+    // Check if the user already specified a blood group in their message (e.g. "Hi I need O+ blood urgently")
+    const groupInText = parseBloodGroup(rawInput);
+    if (groupInText) {
+      session.blood_group = groupInText;
+      session.step = 'awaiting_location';
+      session.lat = undefined;
+      session.lng = undefined;
+      session.location_name = undefined;
+      session.patient_name = undefined;
+      session.hospital_name = undefined;
+      session.patient_age = undefined;
+      session.request_id = undefined;
+      await saveRequesterSession(session);
+
+      await sendWhatsAppText({
+        toE164: senderPhone,
+        text:
+          `🩸 *Blood Emergency Helpline*\n\n` +
+          `✅ Blood Needed: *${groupInText}*\n\n` +
+          `📍 *Step 2 of 3: Where is the patient / hospital located?*\n\n` +
+          `Please share the location so we can locate the nearest verified blood banks and volunteer donors:\n` +
+          `1. Tap 📎 > *Location* to send your GPS pin (Most accurate), OR\n` +
+          `2. Reply with your City or Town (e.g. *Rajahmundry*, *Kakinada*, *Vijayawada*, *Visakhapatnam*).`,
+      });
+      return true;
+    }
+
     session.step = 'awaiting_group';
+    session.blood_group = undefined;
+    session.lat = undefined;
+    session.lng = undefined;
+    session.location_name = undefined;
     session.patient_name = undefined;
     session.hospital_name = undefined;
     session.patient_age = undefined;
+    session.request_id = undefined;
     await saveRequesterSession(session);
 
     await sendWhatsAppInteractive({
       toE164: senderPhone,
       bodyText:
         `🩸 *Blood Emergency Helpline*\n\n` +
-        `We help you locate emergency blood banks and instantly dispatch alerts to nearby volunteer donors.\n\n` +
-        `*What blood group is needed for the patient?*\n` +
+        `We help you locate verified blood banks and rapidly dispatch alerts to nearby volunteer donors.\n\n` +
+        `*Step 1 of 3: What blood group is needed for the patient?*\n` +
         `Tap below or reply with your group (*O+*, *O-*, *A+*, *A-*, *B+*, *B-*, *AB+*, *AB-*):`,
       buttons: [
         { id: 'group:O+', title: 'O+ (Most Common)' },
@@ -491,7 +564,7 @@ export async function handleInboundRequesterWhatsApp(args: {
     await sendWhatsAppText({
       toE164: senderPhone,
       text:
-        `📝 *Patient & Hospital Details for Donors:*\n\n` +
+        `📝 *Step 3 of 3: Patient & Hospital Details*\n\n` +
         `To alert nearby volunteer donors with accurate emergency details, please reply with the patient name, hospital, and age:\n\n` +
         `👉 *Patient Name, Hospital Name, Age*\n\n` +
         `*Example:*\n` +
@@ -597,30 +670,69 @@ export async function handleInboundRequesterWhatsApp(args: {
     });
   }
 
-  // 3. Step: Blood Group Selection / Change
-  const parsedGroup = parseBloodGroup(rawInput.replace(/^group:/, ''));
-  if (parsedGroup) {
-    session.blood_group = parsedGroup;
-    session.step = 'awaiting_location';
-    await saveRequesterSession(session);
+  // 3. Step: Awaiting Blood Group
+  if (session.step === 'awaiting_group') {
+    const parsedGroup = parseBloodGroup(rawInput.replace(/^group:/, ''));
+    if (parsedGroup) {
+      session.blood_group = parsedGroup;
+      session.step = 'awaiting_location';
+      await saveRequesterSession(session);
 
-    await sendWhatsAppText({
+      await sendWhatsAppText({
+        toE164: senderPhone,
+        text:
+          `✅ Blood Group: *${parsedGroup}*\n\n` +
+          `📍 *Step 2 of 3: Where is the patient / hospital located?*\n\n` +
+          `Please share your location so we can locate the nearest blood centres and donors:\n` +
+          `1. Tap 📎 > *Location* to send your GPS pin (Most accurate), OR\n` +
+          `2. Reply with your City or Town (e.g. *Rajahmundry*, *Kakinada*, *Vijayawada*, *Visakhapatnam*).`,
+      });
+      return true;
+    }
+
+    // Invalid group sent: Ask again clearly
+    await sendWhatsAppInteractive({
       toE164: senderPhone,
-      text:
-        `✅ Blood Group: *${parsedGroup}*\n\n` +
-        `📍 *Where is the patient?*\n\n` +
-        `1. Tap the paperclip 📎 > *Location* to send your GPS pin, OR\n` +
-        `2. Reply with your City or District (e.g. *Rajahmundry*, *Kakinada*, *East Godavari*).`,
+      bodyText:
+        `🩸 *Please select or reply with the blood group needed:*\n\n` +
+        `Tap below or reply with: *O+*, *O-*, *A+*, *A-*, *B+*, *B-*, *AB+*, *AB-*`,
+      buttons: [
+        { id: 'group:O+', title: 'O+ (Most Common)' },
+        { id: 'group:B+', title: 'B+ (Common)' },
+        { id: 'group:O-', title: 'O- (Universal)' },
+      ],
     });
     return true;
   }
 
-  // 4. Step: Awaiting Location (or explicit GPS location received or known city mentioned)
-  const isCityName = Object.keys(KNOWN_LOCATIONS).some((k) => lowerInput.includes(k));
-  if (session.step === 'awaiting_location' || Boolean(location) || isCityName) {
-    const loc = await resolveLocation({ text, location });
-    const bloodGroup = session.blood_group || 'O+';
+  // 4. Step: Awaiting Location
+  if (session.step === 'awaiting_location') {
+    // Check if user replied with a blood group change instead
+    const changeGroup = parseBloodGroup(rawInput.replace(/^group:/, ''));
+    if (changeGroup) {
+      session.blood_group = changeGroup;
+      await saveRequesterSession(session);
+      await sendWhatsAppText({
+        toE164: senderPhone,
+        text: `✅ Blood Group updated to: *${changeGroup}*\n\n📍 Now please send your location (tap 📎 > Location or reply with your city name):`,
+      });
+      return true;
+    }
 
+    const loc = await resolveLocation({ text, location });
+    if (!loc) {
+      await sendWhatsAppText({
+        toE164: senderPhone,
+        text:
+          `📍 *Location not recognized: "${rawInput}"*\n\n` +
+          `To show you the correct nearest blood banks, please:\n` +
+          `1. Tap the paperclip 📎 > *Location* to send your GPS pin, OR\n` +
+          `2. Reply with your City or District name (e.g. *Rajahmundry*, *Kakinada*, *Vijayawada*, *Visakhapatnam*, *Hyderabad*).`,
+      });
+      return true;
+    }
+
+    const bloodGroup = session.blood_group || 'O+';
     session.lat = loc.lat;
     session.lng = loc.lng;
     session.location_name = loc.name;
@@ -684,9 +796,9 @@ export async function handleInboundRequesterWhatsApp(args: {
     await sendWhatsAppInteractive({
       toE164: senderPhone,
       bodyText:
-        `🏥 *Nearest Blood Centres Found (${bloodGroup}):*\n\n` +
+        `🏥 *Nearest Blood Centres Found (${bloodGroup}) near ${loc.name}:*\n\n` +
         bankSummary +
-        `\n👉 *View Live Banks & Donors:*\n${liveUrl}\n\n` +
+        `\n👉 *View Live Blood Banks & Map:*\n${liveUrl}\n\n` +
         `Would you like us to automatically call & message volunteer donors nearby?`,
       buttons: [
         { id: 'action:find_donors', title: '🚀 Find Donors Now' },
@@ -697,8 +809,8 @@ export async function handleInboundRequesterWhatsApp(args: {
     return true;
   }
 
-  // 5. Handling at "ready" step: If user types patient details directly
-  if (session.step === 'ready' && rawInput) {
+  // 5. Handling at "ready" step: If user types patient details directly or changes group
+  if (session.step === 'ready') {
     const details = parsePatientDetails(rawInput);
     if (details.patientName && details.hospitalName && session.request_id) {
       return await triggerDonorOutreach({
@@ -709,6 +821,18 @@ export async function handleInboundRequesterWhatsApp(args: {
         hospitalName: details.hospitalName,
         age: details.age || 30,
       });
+    }
+
+    const changeGroup = parseBloodGroup(rawInput.replace(/^group:/, ''));
+    if (changeGroup) {
+      session.blood_group = changeGroup;
+      session.step = 'awaiting_location';
+      await saveRequesterSession(session);
+      await sendWhatsAppText({
+        toE164: senderPhone,
+        text: `✅ Blood Group updated to: *${changeGroup}*\n\n📍 Please send your location (tap 📎 > Location or reply with your city name):`,
+      });
+      return true;
     }
 
     // Default friendly prompt if user typed something else while ready
