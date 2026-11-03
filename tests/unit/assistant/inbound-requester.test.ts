@@ -2,6 +2,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import {
   parseBloodGroup,
   resolveLocation,
+  parsePatientDetails,
   handleInboundRequesterWhatsApp,
 } from '@/server/assistant/inbound-requester';
 import { generateRequestAccessToken, verifyRequestAccessToken } from '@/server/security/signatures';
@@ -63,6 +64,9 @@ vi.mock('@/server/supabase-admin', () => ({
             },
           ],
         })),
+      })),
+      update: vi.fn(() => ({
+        eq: vi.fn(async () => ({ error: null })),
       })),
       upsert: vi.fn(async () => ({ error: null })),
       insert: vi.fn(() => ({
@@ -166,6 +170,28 @@ describe('Inbound Requester Assistant & Tokens', () => {
     });
   });
 
+  describe('parsePatientDetails', () => {
+    it('parses comma-separated patient name, hospital, and age', () => {
+      const details = parsePatientDetails('Ravi Kumar, GGH Rajahmundry, 35');
+      expect(details.patientName).toBe('Ravi Kumar');
+      expect(details.hospitalName).toBe('GGH Rajahmundry');
+      expect(details.age).toBe(35);
+    });
+
+    it('parses patient name with "at hospital" pattern', () => {
+      const details = parsePatientDetails('Suresh at Apollo Hospital');
+      expect(details.patientName).toBe('Suresh');
+      expect(details.hospitalName).toBe('Apollo Hospital');
+      expect(details.age).toBe(30);
+    });
+
+    it('handles standalone patient name', () => {
+      const details = parsePatientDetails('Ramesh Babu');
+      expect(details.patientName).toBe('Ramesh Babu');
+      expect(details.hospitalName).toBeUndefined();
+    });
+  });
+
   describe('Request Access Tokens (Magic Links)', () => {
     it('generates consistent access tokens for a given request ID', () => {
       const token1 = generateRequestAccessToken('req-abc-123');
@@ -208,10 +234,25 @@ describe('Inbound Requester Assistant & Tokens', () => {
       expect(handled).toBe(true);
     });
 
-    it('starts donor outreach wave when action:find_donors is triggered', async () => {
+    it('prompts for patient details when action:find_donors is clicked', async () => {
       const handled = await handleInboundRequesterWhatsApp({
         senderPhone: '+919849497911',
         buttonPayload: 'action:find_donors',
+      });
+      expect(handled).toBe(true);
+    });
+
+    it('collects patient and hospital details and starts donor outreach wave', async () => {
+      // First click find donors
+      await handleInboundRequesterWhatsApp({
+        senderPhone: '+919849497911',
+        buttonPayload: 'action:find_donors',
+      });
+
+      // Then provide details
+      const handled = await handleInboundRequesterWhatsApp({
+        senderPhone: '+919849497911',
+        text: 'Ravi Kumar, GGH Rajahmundry, 35',
       });
       expect(handled).toBe(true);
     });

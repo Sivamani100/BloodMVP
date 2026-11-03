@@ -7,12 +7,21 @@ import { processRequest } from '@/server/engine/wave';
 
 export interface InboundRequesterSession {
   phone_e164: string;
-  step: 'awaiting_group' | 'awaiting_location' | 'ready' | 'dispatched';
+  step:
+    | 'awaiting_group'
+    | 'awaiting_location'
+    | 'ready'
+    | 'awaiting_patient_details'
+    | 'awaiting_hospital_name'
+    | 'dispatched';
   blood_group?: BloodGroup;
   lat?: number;
   lng?: number;
   location_name?: string;
   request_id?: string;
+  patient_name?: string;
+  patient_age?: number;
+  hospital_name?: string;
   updated_at: string;
 }
 
@@ -211,6 +220,112 @@ export async function getOrCreateRequesterUser(phoneE164: string): Promise<strin
 }
 
 /**
+ * Parses user input into patient name, hospital name, and age
+ */
+export function parsePatientDetails(raw: string): {
+  patientName: string;
+  hospitalName?: string;
+  age?: number;
+} {
+  const parts = raw.split(/[,;\n]+/).map((s) => s.trim()).filter(Boolean);
+  let patientName = '';
+  let hospitalName = '';
+  let age = 30;
+
+  if (parts.length >= 2) {
+    patientName = parts[0];
+    for (let i = 1; i < parts.length; i++) {
+      const num = parseInt(parts[i].replace(/\D/g, ''), 10);
+      if (num && num > 0 && num <= 120 && parts[i].length <= 4) {
+        age = num;
+      } else if (!hospitalName) {
+        hospitalName = parts[i];
+      }
+    }
+  } else {
+    const match = raw.match(/^([a-zA-Z\s]+)\s+(?:at|in|hospital)\s+(.+)$/i);
+    if (match) {
+      patientName = match[1].trim();
+      hospitalName = match[2].trim();
+    } else {
+      patientName = raw.trim();
+    }
+  }
+
+  return { patientName, hospitalName: hospitalName || undefined, age };
+}
+
+/**
+ * Triggers donor outreach with real patient name, hospital, and age
+ */
+async function triggerDonorOutreach(args: {
+  senderPhone: string;
+  reqId: string;
+  session: InboundRequesterSession;
+  patientName: string;
+  hospitalName: string;
+  age: number;
+}): Promise<boolean> {
+  const { senderPhone, reqId, session, patientName, hospitalName, age } = args;
+  const env = getEnv();
+  const supabase = getSupabaseAdmin();
+
+  // 1. Update request in DB with real patient & hospital details
+  await supabase
+    .from('requests')
+    .update({
+      patient_first_name: patientName.slice(0, 40),
+      hospital_name: hospitalName.slice(0, 120),
+      patient_age: Math.min(120, Math.max(1, age)),
+    })
+    .eq('id', reqId);
+
+  // 2. Fetch updated request row
+  const { data: reqRow } = await supabase
+    .from('requests')
+    .select('*')
+    .eq('id', reqId)
+    .single();
+
+  if (!reqRow) return false;
+
+  // 3. Load settings and trigger wave engine
+  const { data: settingsRows } = await supabase.from('app_settings').select('*');
+  const settings: Record<string, any> = {};
+  for (const row of settingsRows || []) {
+    settings[row.key] = row.value;
+  }
+
+  processRequest(reqRow, settings).catch((err) => {
+    console.error('[Helpline] Async processRequest error:', err);
+  });
+
+  session.step = 'dispatched';
+  session.patient_name = patientName;
+  session.hospital_name = hospitalName;
+  session.patient_age = age;
+  await saveRequesterSession(session);
+
+  const token = generateRequestAccessToken(reqRow.id);
+  const liveUrl = `${env.PUBLIC_APP_URL}/r/${reqRow.id}?token=${token}`;
+
+  await sendWhatsAppText({
+    toE164: senderPhone,
+    text:
+      `🚨 *Donor Outreach Started!*\n\n` +
+      `Our dispatch engine is now calling and sending WhatsApp alerts to registered, compatible donors in your area.\n\n` +
+      `📋 *Request Details:*\n` +
+      `• Patient: *${patientName}* (${age} yrs)\n` +
+      `• Blood Group: *${reqRow.blood_group}*\n` +
+      `• Hospital: *${hospitalName}*\n\n` +
+      `📱 *Live Donor Tracking & ETAs:*\n👉 ${liveUrl}\n\n` +
+      `Stay near your phone. When a donor accepts, their contact code will appear on your live tracker.`,
+  });
+
+  return true;
+}
+
+/**
  * Main handler for Inbound WhatsApp Messages from Requesters
  */
 export async function handleInboundRequesterWhatsApp(args: {
@@ -272,48 +387,110 @@ export async function handleInboundRequesterWhatsApp(args: {
       }
     }
 
-    if (reqId) {
-      const { data: reqRow } = await supabase
-        .from('requests')
-        .select('*')
-        .eq('id', reqId)
-        .single();
-
-      if (reqRow) {
-        // Load settings and trigger wave engine
-        const { data: settingsRows } = await supabase.from('app_settings').select('*');
-        const settings: Record<string, any> = {};
-        for (const row of settingsRows || []) {
-          settings[row.key] = row.value;
-        }
-
-        processRequest(reqRow, settings).catch((err) => {
-          console.error('[Helpline] Async processRequest error:', err);
-        });
-
-        session.step = 'dispatched';
-        await saveRequesterSession(session);
-
-        const token = generateRequestAccessToken(reqRow.id);
-        const liveUrl = `${env.PUBLIC_APP_URL}/r/${reqRow.id}?token=${token}`;
-
-        await sendWhatsAppText({
-          toE164: senderPhone,
-          text:
-            `🚨 *Donor Outreach Started!*\n\n` +
-            `Our dispatch engine is now calling and sending WhatsApp alerts to registered, compatible donors in your area.\n\n` +
-            `📱 *Live Donor Tracking & ETAs:*\n👉 ${liveUrl}\n\n` +
-            `Stay near your phone. When a donor accepts, their contact code will appear on your live tracker.`,
-        });
-        return true;
-      }
+    if (!reqId) {
+      await sendWhatsAppText({
+        toE164: senderPhone,
+        text: `Please tell us what blood group is needed first (e.g. *O+*, *A+*, *B+*) so we can alert matching donors.`,
+      });
+      return true;
     }
+
+    session.step = 'awaiting_patient_details';
+    await saveRequesterSession(session);
 
     await sendWhatsAppText({
       toE164: senderPhone,
-      text: `Please tell us what blood group is needed first (e.g. *O+*, *A+*, *B+*) so we can alert matching donors.`,
+      text:
+        `📝 *Patient & Hospital Details for Donors:*\n\n` +
+        `To dispatch real alerts to donors, please reply with the patient name, hospital, and age:\n` +
+        `👉 *Patient Name, Hospital Name, Age*\n\n` +
+        `*Example:*\n` +
+        `\`Ramesh Kumar, GGH Hospital Rajahmundry, 35\``,
     });
     return true;
+  }
+
+  // 2b. Step: Awaiting Patient Details (Name, Hospital, Age)
+  if (session.step === 'awaiting_patient_details') {
+    const details = parsePatientDetails(rawInput);
+    if (!details.patientName || details.patientName.length < 2) {
+      await sendWhatsAppText({
+        toE164: senderPhone,
+        text: `Please reply with the patient name and hospital (e.g. *Ramesh Kumar, Apollo Hospital, 35*):`,
+      });
+      return true;
+    }
+
+    let reqId = session.request_id;
+    if (!reqId) {
+      const supabase = getSupabaseAdmin();
+      const { data: latestReq } = await supabase
+        .from('requests')
+        .select('id')
+        .eq('hospital_phone', senderPhone)
+        .order('created_at', { ascending: false })
+        .limit(1)
+        .single();
+      reqId = latestReq?.id;
+      if (reqId) session.request_id = reqId;
+    }
+
+    if (!reqId) {
+      session.step = 'awaiting_group';
+      await saveRequesterSession(session);
+      await sendWhatsAppText({
+        toE164: senderPhone,
+        text: `Please select or reply with the blood group needed first.`,
+      });
+      return true;
+    }
+
+    if (details.hospitalName) {
+      return await triggerDonorOutreach({
+        senderPhone,
+        reqId,
+        session,
+        patientName: details.patientName,
+        hospitalName: details.hospitalName,
+        age: details.age || 30,
+      });
+    }
+
+    session.patient_name = details.patientName;
+    session.patient_age = details.age || 30;
+    session.step = 'awaiting_hospital_name';
+    await saveRequesterSession(session);
+
+    await sendWhatsAppText({
+      toE164: senderPhone,
+      text:
+        `🏥 *Which Hospital is ${details.patientName} admitted in?*\n\n` +
+        `Reply with the hospital name (e.g. *GGH Rajahmundry* or *Apollo Hospital*):`,
+    });
+    return true;
+  }
+
+  // 2c. Step: Awaiting Hospital Name
+  if (session.step === 'awaiting_hospital_name') {
+    const hospitalName = rawInput.replace(/[,;].*$/, '').trim();
+    const patientName = session.patient_name || 'Emergency Patient';
+    const age = session.patient_age || 30;
+    const reqId = session.request_id;
+
+    if (!reqId) {
+      session.step = 'awaiting_group';
+      await saveRequesterSession(session);
+      return true;
+    }
+
+    return await triggerDonorOutreach({
+      senderPhone,
+      reqId,
+      session,
+      patientName,
+      hospitalName: hospitalName || 'Local Hospital',
+      age,
+    });
   }
 
   // 3. Step: Awaiting Blood Group
