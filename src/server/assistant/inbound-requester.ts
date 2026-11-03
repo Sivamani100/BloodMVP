@@ -86,8 +86,8 @@ export async function getRequesterSession(phoneE164: string): Promise<InboundReq
     .eq('key', sessionKey)
     .single();
 
-  if (data?.value && typeof data.value === 'object') {
-    return data.value as InboundRequesterSession;
+  if (data?.value && typeof data.value === 'object' && !Array.isArray(data.value)) {
+    return data.value as unknown as InboundRequesterSession;
   }
 
   const newSession: InboundRequesterSession = {
