@@ -108,12 +108,27 @@ export async function POST(req: NextRequest) {
 
       if (msg.type === 'interactive' && msg.interactive?.button_reply) {
         buttonPayload = msg.interactive.button_reply.id;
+      } else if (msg.type === 'interactive' && msg.interactive?.list_reply) {
+        buttonPayload = msg.interactive.list_reply.id;
       } else if (msg.type === 'button' && msg.button) {
         buttonPayload = msg.button.payload || msg.button.text;
       } else if (msg.type === 'text') {
         textBody = msg.text.body;
-      } else if (msg.type === 'location' && msg.location) {
+      }
+
+      // Check for location across all possible WhatsApp payload shapes
+      if (msg.type === 'location' && msg.location) {
         locationPayload = msg.location;
+      } else if (msg.location) {
+        locationPayload = msg.location;
+      } else if (msg.interactive?.location_request_message) {
+        locationPayload = msg.interactive.location_request_message;
+      } else if (msg.interactive?.location) {
+        locationPayload = msg.interactive.location;
+      }
+
+      if (locationPayload) {
+        console.log(`[WhatsApp Webhook] Inbound location detected from ${senderPhone}:`, JSON.stringify(locationPayload));
       }
 
       // Check STOP / opt-out

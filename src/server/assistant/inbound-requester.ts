@@ -38,31 +38,44 @@ const KNOWN_LOCATIONS: Record<string, { lat: number; lng: number; name: string }
   samalkota: { lat: 17.0531, lng: 82.1695, name: 'Samalkot' },
   tuni: { lat: 17.3582, lng: 82.5516, name: 'Tuni' },
   peddapuram: { lat: 17.0784, lng: 82.1384, name: 'Peddapuram' },
+  ramachandrapuram: { lat: 16.8524, lng: 82.0238, name: 'Ramachandrapuram' },
+  ravulapalem: { lat: 16.7508, lng: 81.8444, name: 'Ravulapalem' },
+  dowleswaram: { lat: 16.9427, lng: 81.7735, name: 'Dowleswaram' },
+  kovvur: { lat: 17.0125, lng: 81.7289, name: 'Kovvur' },
   eluru: { lat: 16.7107, lng: 81.0952, name: 'Eluru' },
   bhimavaram: { lat: 16.5449, lng: 81.5212, name: 'Bhimavaram' },
   tanuku: { lat: 16.7565, lng: 81.6811, name: 'Tanuku' },
   palakollu: { lat: 16.5165, lng: 81.7297, name: 'Palakollu' },
   tadepalligudem: { lat: 16.8143, lng: 81.5273, name: 'Tadepalligudem' },
   narsapuram: { lat: 16.4384, lng: 81.7011, name: 'Narsapuram' },
+  jangareddygudem: { lat: 17.1264, lng: 81.2952, name: 'Jangareddygudem' },
   visakhapatnam: { lat: 17.6868, lng: 83.2185, name: 'Visakhapatnam' },
   vizag: { lat: 17.6868, lng: 83.2185, name: 'Visakhapatnam' },
   anakapalle: { lat: 17.6896, lng: 83.0024, name: 'Anakapalle' },
+  gajuwaka: { lat: 17.6908, lng: 83.2104, name: 'Gajuwaka' },
   vizianagaram: { lat: 18.1067, lng: 83.3956, name: 'Vizianagaram' },
   srikakulam: { lat: 18.2969, lng: 83.8968, name: 'Srikakulam' },
   vijayawada: { lat: 16.5062, lng: 80.648, name: 'Vijayawada' },
   guntur: { lat: 16.3067, lng: 80.4365, name: 'Guntur' },
+  mangalagiri: { lat: 16.4300, lng: 80.5600, name: 'Mangalagiri' },
   tenali: { lat: 16.2437, lng: 80.6400, name: 'Tenali' },
+  machilipatnam: { lat: 16.1875, lng: 81.1389, name: 'Machilipatnam' },
+  gudivada: { lat: 16.4410, lng: 80.9926, name: 'Gudivada' },
   ongole: { lat: 15.5057, lng: 80.0499, name: 'Ongole' },
   nellore: { lat: 14.4426, lng: 79.9865, name: 'Nellore' },
   tirupati: { lat: 13.6288, lng: 79.4192, name: 'Tirupati' },
+  chittoor: { lat: 13.2172, lng: 79.1003, name: 'Chittoor' },
   kurnool: { lat: 15.8281, lng: 78.0373, name: 'Kurnool' },
+  nandyal: { lat: 15.4880, lng: 78.4836, name: 'Nandyal' },
   kadapa: { lat: 14.4673, lng: 78.8242, name: 'Kadapa' },
   anantapur: { lat: 14.6819, lng: 77.6006, name: 'Anantapur' },
+  hindupur: { lat: 13.8290, lng: 77.4912, name: 'Hindupur' },
   hyderabad: { lat: 17.385, lng: 78.4867, name: 'Hyderabad' },
   secunderabad: { lat: 17.4399, lng: 78.4983, name: 'Secunderabad' },
   warangal: { lat: 17.9689, lng: 79.5941, name: 'Warangal' },
   khammam: { lat: 17.2473, lng: 80.1514, name: 'Khammam' },
   karimnagar: { lat: 18.4386, lng: 79.1288, name: 'Karimnagar' },
+  nizamabad: { lat: 18.6725, lng: 78.0941, name: 'Nizamabad' },
   bangalore: { lat: 12.9716, lng: 77.5946, name: 'Bangalore' },
   bengaluru: { lat: 12.9716, lng: 77.5946, name: 'Bangalore' },
   chennai: { lat: 13.0827, lng: 80.2707, name: 'Chennai' },
@@ -164,27 +177,79 @@ export async function saveRequesterSession(session: InboundRequesterSession): Pr
 }
 
 /**
- * Resolves location from WhatsApp GPS pin or user text
+ * Resolves location from WhatsApp GPS pin, Google Maps links, coordinates, or city text
  * Returns null if location cannot be recognized from the input (no silent guessing)
  */
 export async function resolveLocation(params: {
   text?: string | null;
-  location?: { latitude: number; longitude: number; name?: string; address?: string } | null;
+  location?: {
+    latitude?: number | string;
+    longitude?: number | string;
+    lat?: number | string;
+    lng?: number | string;
+    long?: number | string;
+    name?: string;
+    address?: string;
+  } | null;
 }): Promise<{ lat: number; lng: number; name: string } | null> {
   // 1. Direct GPS Location from WhatsApp pin
-  if (params.location && params.location.latitude && params.location.longitude) {
-    return {
-      lat: params.location.latitude,
-      lng: params.location.longitude,
-      name: params.location.name || params.location.address || 'Shared GPS Location',
-    };
+  if (params.location) {
+    const rawLat = params.location.latitude ?? params.location.lat;
+    const rawLng = params.location.longitude ?? params.location.lng ?? (params.location as any).long;
+
+    if (rawLat !== undefined && rawLat !== null && rawLng !== undefined && rawLng !== null) {
+      const lat = typeof rawLat === 'number' ? rawLat : parseFloat(String(rawLat).trim());
+      const lng = typeof rawLng === 'number' ? rawLng : parseFloat(String(rawLng).trim());
+
+      if (
+        !isNaN(lat) &&
+        !isNaN(lng) &&
+        lat >= -90 &&
+        lat <= 90 &&
+        lng >= -180 &&
+        lng <= 180 &&
+        (lat !== 0 || lng !== 0)
+      ) {
+        const name =
+          params.location.name?.trim() ||
+          params.location.address?.trim() ||
+          `GPS (${lat.toFixed(4)}, ${lng.toFixed(4)})`;
+
+        return { lat, lng, name };
+      }
+    }
   }
 
-  // 2. City / District name matching
+  // 2. Coordinates or Google Maps URLs in text
   if (params.text) {
-    const lower = params.text.toLowerCase().trim();
+    const textStr = params.text.trim();
+
+    // Check Google Maps URL coordinates: ?q=lat,lng or @lat,lng
+    const mapMatch = textStr.match(/(?:q=|@)(-?\d{1,2}\.\d+)[,\s]+(-?\d{1,3}\.\d+)/i);
+    if (mapMatch) {
+      const lat = parseFloat(mapMatch[1]);
+      const lng = parseFloat(mapMatch[2]);
+      if (!isNaN(lat) && !isNaN(lng) && lat >= -90 && lat <= 90 && lng >= -180 && lng <= 180) {
+        return { lat, lng, name: `Google Maps Location (${lat.toFixed(4)}, ${lng.toFixed(4)})` };
+      }
+    }
+
+    // Check plain numeric coordinates: "17.0005, 81.804"
+    const coordMatch = textStr.match(/^(-?\d{1,2}\.\d{2,8})[,\s]+(-?\d{1,3}\.\d{2,8})$/);
+    if (coordMatch) {
+      const lat = parseFloat(coordMatch[1]);
+      const lng = parseFloat(coordMatch[2]);
+      if (!isNaN(lat) && !isNaN(lng) && lat >= -90 && lat <= 90 && lng >= -180 && lng <= 180) {
+        return { lat, lng, name: `GPS Location (${lat.toFixed(4)}, ${lng.toFixed(4)})` };
+      }
+    }
+
+    // City / District name matching with boundary checks
+    const lower = textStr.toLowerCase();
     for (const [key, loc] of Object.entries(KNOWN_LOCATIONS)) {
-      if (lower.includes(key)) {
+      const escaped = key.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      const regex = new RegExp(`(?:^|\\s|[.,;:!?-])${escaped}(?:$|\\s|[.,;:!?-])`, 'i');
+      if (regex.test(lower) || lower === key) {
         return loc;
       }
     }
@@ -192,6 +257,243 @@ export async function resolveLocation(params: {
 
   // Do NOT guess a fallback silently — return null so user is prompted clearly
   return null;
+}
+
+export interface ValidationResult {
+  valid: boolean;
+  reason?: string;
+  cleaned?: string;
+}
+
+const BLOCKED_KEYWORDS = new Set([
+  'test',
+  'testing',
+  'tested',
+  'sample',
+  'dummy',
+  'patient',
+  'hospital',
+  'clinic',
+  'blood',
+  'donor',
+  'unknown',
+  'none',
+  'na',
+  'n/a',
+  'null',
+  'nil',
+  'undefined',
+  'fake',
+  'asdf',
+  'qwerty',
+  'foo',
+  'bar',
+  'baz',
+  'abc',
+  'abcd',
+  'xyz',
+  'admin',
+  'user',
+  'someone',
+  'anybody',
+  'nobody',
+  'temp',
+  'temporary',
+  'placeholder',
+  'gibberish',
+]);
+
+const KEYBOARD_MASH_PATTERNS = [
+  /asdf/i,
+  /sdfg/i,
+  /dfgh/i,
+  /fghj/i,
+  /ghjk/i,
+  /hjkl/i,
+  /qwerty/i,
+  /werty/i,
+  /ertyu/i,
+  /rtyui/i,
+  /tyuio/i,
+  /zxcv/i,
+  /xcvb/i,
+  /cvbn/i,
+  /vbnm/i,
+  /lkjh/i,
+  /poiuy/i,
+  /mnbv/i,
+];
+
+/**
+ * Validates human patient name strictly against keyboard mashing and fake input
+ */
+export function isValidHumanName(raw?: string | null): ValidationResult {
+  if (!raw) {
+    return { valid: false, reason: 'Patient name cannot be empty.' };
+  }
+
+  const cleaned = raw.trim().replace(/\s+/g, ' ');
+
+  // 1. Length checks
+  if (cleaned.length < 2) {
+    return { valid: false, reason: 'Patient name is too short (minimum 2 characters).' };
+  }
+  if (cleaned.length > 50) {
+    return { valid: false, reason: 'Patient name is too long (maximum 50 characters).' };
+  }
+
+  // 2. Character set: Only letters, spaces, hyphens, periods, apostrophes
+  if (!/^[a-zA-Z\s.\-']+$/.test(cleaned)) {
+    return {
+      valid: false,
+      reason: 'Patient name can only contain letters, spaces, and periods (no numbers or special characters).',
+    };
+  }
+
+  const lower = cleaned.toLowerCase();
+
+  // 3. Blocked test/placeholder words
+  const words = lower.split(/[\s.\-]+/).filter(Boolean);
+  if (words.length === 0) {
+    return { valid: false, reason: 'Patient name must contain alphabetical letters.' };
+  }
+
+  for (const w of words) {
+    if (BLOCKED_KEYWORDS.has(w)) {
+      return {
+        valid: false,
+        reason: `"${w}" is not a valid patient name. Please provide the patient's real name.`,
+      };
+    }
+  }
+
+  // 4. Repeated character check: 3 or more identical characters in a row (e.g. "aaaa", "zzzz")
+  if (/(.)\1{2,}/i.test(cleaned)) {
+    return { valid: false, reason: 'Patient name contains repeated characters.' };
+  }
+
+  // 5. Keyboard mash patterns
+  for (const pat of KEYBOARD_MASH_PATTERNS) {
+    if (pat.test(lower)) {
+      return { valid: false, reason: 'Patient name appears to be keyboard typing or invalid.' };
+    }
+  }
+
+  // 6. Word-level phonetics:
+  for (const w of words) {
+    // Each word >= 3 letters must contain at least one vowel
+    if (w.length >= 3 && !/[aeiouy]/i.test(w)) {
+      return {
+        valid: false,
+        reason: `"${w}" does not appear to be a genuine name (no vowels).`,
+      };
+    }
+
+    // 5+ consecutive consonants anywhere in the word is impossible in real names
+    if (/[bcdfghjklmnpqrstvwxz]{5,}/i.test(w)) {
+      return {
+        valid: false,
+        reason: `"${w}" contains too many consecutive consonants. Please enter a genuine name.`,
+      };
+    }
+
+    // 4 consecutive consonants: reject unless contains common Indian/English clusters
+    const fourConsMatch = w.match(/[bcdfghjklmnpqrstvwxz]{4}/i);
+    if (fourConsMatch) {
+      const allowedClusters = /(?:kshm|kshy|kshr|ndr|rshn|ngst|ngth|mstr|rsth|tsn)/i;
+      if (!allowedClusters.test(fourConsMatch[0])) {
+        return {
+          valid: false,
+          reason: `"${w}" does not appear to be a genuine name. Please enter a real name.`,
+        };
+      }
+    }
+  }
+
+  // Capitalize each word properly
+  const formatted = cleaned
+    .split(' ')
+    .map((part) => (part.length > 0 ? part.charAt(0).toUpperCase() + part.slice(1).toLowerCase() : ''))
+    .join(' ');
+
+  return { valid: true, cleaned: formatted };
+}
+
+/**
+ * Validates hospital / clinic name strictly against keyboard mashing and placeholders
+ */
+export function isValidHospitalName(raw?: string | null): ValidationResult {
+  if (!raw) {
+    return { valid: false, reason: 'Hospital name cannot be empty.' };
+  }
+
+  const cleaned = raw.trim().replace(/\s+/g, ' ');
+
+  // 1. Length checks
+  if (cleaned.length < 3) {
+    return { valid: false, reason: 'Hospital name is too short (minimum 3 characters).' };
+  }
+  if (cleaned.length > 80) {
+    return { valid: false, reason: 'Hospital name is too long (maximum 80 characters).' };
+  }
+
+  // 2. Must contain at least 2 alphabetic letters
+  const letters = cleaned.match(/[a-zA-Z]/g);
+  if (!letters || letters.length < 2) {
+    return { valid: false, reason: 'Hospital name must contain letters.' };
+  }
+
+  const lower = cleaned.toLowerCase();
+
+  // 3. Blocked keywords if standalone
+  if (BLOCKED_KEYWORDS.has(lower) || lower === 'hospital' || lower === 'clinic' || lower === 'blood bank') {
+    return {
+      valid: false,
+      reason: 'Please specify which hospital or clinic (e.g. "GGH Rajahmundry" or "Apollo Hospital").',
+    };
+  }
+
+  // 4. Repeated characters: 4 or more in a row
+  if (/(.)\1{3,}/i.test(cleaned)) {
+    return { valid: false, reason: 'Hospital name contains invalid repeated characters.' };
+  }
+
+  // 5. Keyboard mash patterns
+  for (const pat of KEYBOARD_MASH_PATTERNS) {
+    if (pat.test(lower)) {
+      return { valid: false, reason: 'Hospital name appears to be keyboard typing or invalid.' };
+    }
+  }
+
+  // 6. Word-level phonetics
+  const words = lower.split(/[\s,.\-]+/).filter((w) => w.length > 0);
+  for (const w of words) {
+    if (/^[a-z]+$/i.test(w)) {
+      if (w.length >= 4 && !/[aeiouy]/i.test(w)) {
+        return {
+          valid: false,
+          reason: `"${w}" is not recognized as a valid hospital or clinic word.`,
+        };
+      }
+
+      if (/[bcdfghjklmnpqrstvwxz]{5,}/i.test(w)) {
+        return {
+          valid: false,
+          reason: `"${w}" does not appear to be a real hospital name.`,
+        };
+      }
+    }
+  }
+
+  return { valid: true, cleaned };
+}
+
+/**
+ * Validates patient age
+ */
+export function isValidAge(age?: number | null): boolean {
+  if (age === undefined || age === null || isNaN(age)) return false;
+  return age >= 1 && age <= 120;
 }
 
 /**
@@ -459,7 +761,15 @@ export async function handleInboundRequesterWhatsApp(args: {
   senderPhone: string;
   text?: string | null;
   buttonPayload?: string | null;
-  location?: { latitude: number; longitude: number; name?: string; address?: string } | null;
+  location?: {
+    latitude?: number | string;
+    longitude?: number | string;
+    lat?: number | string;
+    lng?: number | string;
+    long?: number | string;
+    name?: string;
+    address?: string;
+  } | null;
 }): Promise<boolean> {
   const { senderPhone, text, buttonPayload, location } = args;
   const env = getEnv();
@@ -468,25 +778,210 @@ export async function handleInboundRequesterWhatsApp(args: {
   const rawInput = (buttonPayload || text || '').trim();
   const lowerInput = rawInput.toLowerCase();
 
+  // 0. Extract and resolve location from incoming message (GPS pin, map URL, coordinates, or city text)
+  const incomingLoc = await resolveLocation({ text, location });
+
+  // If a location is detected in this message, process it immediately regardless of current step
+  if (incomingLoc) {
+    session.lat = incomingLoc.lat;
+    session.lng = incomingLoc.lng;
+    session.location_name = incomingLoc.name;
+
+    // Check if the user also provided a blood group in this message
+    const groupInText = parseBloodGroup(rawInput);
+    if (groupInText) {
+      session.blood_group = groupInText;
+    }
+
+    // If blood group is not yet chosen:
+    if (!session.blood_group) {
+      session.step = 'awaiting_group';
+      await saveRequesterSession(session);
+
+      await sendWhatsAppInteractive({
+        toE164: senderPhone,
+        bodyText:
+          `🩸 *Blood Emergency Helpline*\n\n` +
+          `📍 *Location Received:* ${incomingLoc.name}\n\n` +
+          `*Step 1 of 3: What blood group is needed for the patient?*\n` +
+          `Tap below or reply with your group (*O+*, *O-*, *A+*, *A-*, *B+*, *B-*, *AB+*, *AB-*):`,
+        buttons: [
+          { id: 'group:O+', title: 'O+ (Most Common)' },
+          { id: 'group:B+', title: 'B+ (Common)' },
+          { id: 'group:O-', title: 'O- (Universal)' },
+        ],
+      });
+      return true;
+    }
+
+    // Both location AND blood group are known! Create or update request
+    const bloodGroup = session.blood_group;
+    const banks = await getNearbyBloodBanks(incomingLoc.lat, incomingLoc.lng, bloodGroup);
+    const topBank = banks[0];
+
+    const userId = await getOrCreateRequesterUser(senderPhone);
+    const supabase = getSupabaseAdmin();
+
+    let reqId = session.request_id;
+    if (reqId) {
+      // Update existing request with new location
+      await supabase
+        .from('requests')
+        .update({
+          hospital_area: incomingLoc.name,
+          hospital_geo: `POINT(${incomingLoc.lng} ${incomingLoc.lat})`,
+          blood_group: bloodGroup,
+        })
+        .eq('id', reqId);
+    } else {
+      // Insert new request
+      const { data: newRequest, error: reqErr } = await supabase
+        .from('requests')
+        .insert({
+          requester_id: userId,
+          requester_name: 'Helpline Requester',
+          relation: 'family',
+          patient_first_name: 'Emergency Patient',
+          patient_age: 30,
+          reason: 'accident',
+          blood_group: bloodGroup,
+          component: 'whole_blood',
+          units_needed: 1,
+          urgency: 'now',
+          needed_by: new Date(Date.now() + 6 * 3600 * 1000).toISOString(),
+          hospital_name: topBank?.name || 'Government General Hospital',
+          hospital_area: incomingLoc.name,
+          hospital_geo: `POINT(${incomingLoc.lng} ${incomingLoc.lat})`,
+          hospital_phone: senderPhone,
+          allow_compatible: true,
+          status: 'searching',
+          approved_up_to_km: 50,
+        })
+        .select()
+        .single();
+
+      if (newRequest) {
+        reqId = newRequest.id;
+        session.request_id = reqId;
+      }
+    }
+
+    // If currently awaiting patient details or hospital name, update location and remind for details
+    if (session.step === 'awaiting_patient_details' || session.step === 'awaiting_hospital_name') {
+      await saveRequesterSession(session);
+      const pName = session.patient_name || 'the patient';
+      await sendWhatsAppText({
+        toE164: senderPhone,
+        text:
+          `📍 *Location Updated to:* ${incomingLoc.name}\n\n` +
+          `📝 Please reply with the patient name, hospital, and age to alert nearby donors:\n` +
+          `👉 *Patient Name, Hospital Name, Age*\n\n*Example:*\n\`Ravi Kumar, GGH Hospital Rajahmundry, 35\``,
+      });
+      return true;
+    }
+
+    session.step = 'ready';
+    await saveRequesterSession(session);
+
+    const token = reqId ? generateRequestAccessToken(reqId) : '';
+    const liveUrl = reqId ? `${env.PUBLIC_APP_URL}/r/${reqId}?token=${token}` : `${env.PUBLIC_APP_URL}/en/need-blood`;
+
+    // Format top 2 blood banks
+    let bankSummary = '';
+    banks.slice(0, 2).forEach((b: any, idx: number) => {
+      const phone = Array.isArray(b.phones) && b.phones[0] ? b.phones[0] : 'Available';
+      bankSummary += `${idx + 1}. *${b.name}* (${Number(b.distance_km).toFixed(1)} km)\n   📞 ${phone}\n`;
+    });
+
+    await sendWhatsAppInteractive({
+      toE164: senderPhone,
+      bodyText:
+        `📍 *Location Confirmed:* ${incomingLoc.name}\n\n` +
+        `🏥 *Nearest Blood Centres Found (${bloodGroup}):*\n\n` +
+        bankSummary +
+        `\n👉 *View Live Blood Banks & Map:*\n${liveUrl}\n\n` +
+        `Would you like us to automatically call & message volunteer donors nearby?`,
+      buttons: [
+        { id: 'action:find_donors', title: '🚀 Find Donors Now' },
+        { id: 'group:O+', title: 'Change Blood Group' },
+      ],
+    });
+
+    return true;
+  }
+
   // 1. Reset check: "hi", "hello", "help", "start", "restart", "new", "need blood", "emergency"
   const isResetWord = ['hi', 'hello', 'hey', 'start', 'restart', 'help', 'new', 'need blood', 'blood', 'emergency'].some(
     (w) => lowerInput === w || lowerInput.startsWith(`${w} `) || lowerInput.startsWith(`${w},`) || lowerInput.includes('need blood') || lowerInput.includes('emergency')
   );
 
   // If user says "hi" or sends a greeting/reset word, or if session has no step:
-  if (isResetWord || !session.step || session.step === 'dispatched') {
-    // Check if the user already specified a blood group in their message (e.g. "Hi I need O+ blood urgently")
+  if (isResetWord || !session.step) {
     const groupInText = parseBloodGroup(rawInput);
     if (groupInText) {
       session.blood_group = groupInText;
+
+      // If location is already known:
+      if (session.lat && session.lng) {
+        const banks = await getNearbyBloodBanks(session.lat, session.lng, groupInText);
+        const topBank = banks[0];
+        const userId = await getOrCreateRequesterUser(senderPhone);
+        const supabase = getSupabaseAdmin();
+
+        const { data: newRequest } = await supabase
+          .from('requests')
+          .insert({
+            requester_id: userId,
+            requester_name: 'Helpline Requester',
+            relation: 'family',
+            patient_first_name: 'Emergency Patient',
+            patient_age: 30,
+            reason: 'accident',
+            blood_group: groupInText,
+            component: 'whole_blood',
+            units_needed: 1,
+            urgency: 'now',
+            needed_by: new Date(Date.now() + 6 * 3600 * 1000).toISOString(),
+            hospital_name: topBank?.name || 'Government General Hospital',
+            hospital_area: session.location_name || 'Rajahmundry',
+            hospital_geo: `POINT(${session.lng} ${session.lat})`,
+            hospital_phone: senderPhone,
+            allow_compatible: true,
+            status: 'searching',
+            approved_up_to_km: 50,
+          })
+          .select()
+          .single();
+
+        if (newRequest) session.request_id = newRequest.id;
+        session.step = 'ready';
+        await saveRequesterSession(session);
+
+        const token = session.request_id ? generateRequestAccessToken(session.request_id) : '';
+        const liveUrl = session.request_id ? `${env.PUBLIC_APP_URL}/r/${session.request_id}?token=${token}` : `${env.PUBLIC_APP_URL}/en/need-blood`;
+
+        let bankSummary = '';
+        banks.slice(0, 2).forEach((b: any, idx: number) => {
+          const phone = Array.isArray(b.phones) && b.phones[0] ? b.phones[0] : 'Available';
+          bankSummary += `${idx + 1}. *${b.name}* (${Number(b.distance_km).toFixed(1)} km)\n   📞 ${phone}\n`;
+        });
+
+        await sendWhatsAppInteractive({
+          toE164: senderPhone,
+          bodyText:
+            `🏥 *Nearest Blood Centres Found (${groupInText}) near ${session.location_name}:*\n\n` +
+            bankSummary +
+            `\n👉 *View Live Blood Banks & Map:*\n${liveUrl}\n\n` +
+            `Would you like us to automatically call & message volunteer donors nearby?`,
+          buttons: [
+            { id: 'action:find_donors', title: '🚀 Find Donors Now' },
+            { id: 'group:O+', title: 'Change Blood Group' },
+          ],
+        });
+        return true;
+      }
+
       session.step = 'awaiting_location';
-      session.lat = undefined;
-      session.lng = undefined;
-      session.location_name = undefined;
-      session.patient_name = undefined;
-      session.hospital_name = undefined;
-      session.patient_age = undefined;
-      session.request_id = undefined;
       await saveRequesterSession(session);
 
       await sendWhatsAppText({
@@ -504,9 +999,6 @@ export async function handleInboundRequesterWhatsApp(args: {
 
     session.step = 'awaiting_group';
     session.blood_group = undefined;
-    session.lat = undefined;
-    session.lng = undefined;
-    session.location_name = undefined;
     session.patient_name = undefined;
     session.hospital_name = undefined;
     session.patient_age = undefined;
@@ -576,51 +1068,80 @@ export async function handleInboundRequesterWhatsApp(args: {
   // 2b. Step: Awaiting Patient Details (Name, Hospital, Age)
   if (session.step === 'awaiting_patient_details') {
     const details = parsePatientDetails(rawInput);
-    if (!details.patientName || details.patientName.length < 2) {
+    const pValidation = isValidHumanName(details.patientName);
+
+    if (!pValidation.valid) {
       await sendWhatsAppText({
         toE164: senderPhone,
-        text: `Please reply with the patient name and hospital (e.g. *Ravi Kumar, Apollo Hospital, 35*):`,
+        text:
+          `⚠️ *Invalid Patient Name: "${details.patientName.slice(0, 30)}"*` +
+          `\n${pValidation.reason}\n\n` +
+          `Please reply with real details so volunteer donors can verify the emergency:\n` +
+          `👉 *Patient Name, Hospital Name, Age*\n\n` +
+          `*Example:*\n` +
+          `\`Ravi Kumar, GGH Hospital Rajahmundry, 35\``,
       });
       return true;
     }
 
-    let reqId = session.request_id;
-    if (!reqId) {
-      const supabase = getSupabaseAdmin();
-      const { data: latestReq } = await supabase
-        .from('requests')
-        .select('id')
-        .eq('hospital_phone', senderPhone)
-        .order('created_at', { ascending: false })
-        .limit(1)
-        .single();
-      reqId = latestReq?.id;
-      if (reqId) session.request_id = reqId;
-    }
-
-    if (!reqId) {
-      session.step = 'awaiting_group';
-      await saveRequesterSession(session);
-      await sendWhatsAppText({
-        toE164: senderPhone,
-        text: `Please select or reply with the blood group needed first.`,
-      });
-      return true;
-    }
-
+    // Patient name is valid. If hospital was also provided:
     if (details.hospitalName) {
+      const hValidation = isValidHospitalName(details.hospitalName);
+      if (!hValidation.valid) {
+        session.patient_name = pValidation.cleaned;
+        session.patient_age = details.age || 30;
+        session.step = 'awaiting_hospital_name';
+        await saveRequesterSession(session);
+
+        await sendWhatsAppText({
+          toE164: senderPhone,
+          text:
+            `✅ Patient: *${pValidation.cleaned}* (${details.age || 30} yrs)\n\n` +
+            `⚠️ *Invalid Hospital Name: "${details.hospitalName.slice(0, 30)}"*` +
+            `\n${hValidation.reason}\n\n` +
+            `Please reply with the actual hospital or clinic name where ${pValidation.cleaned} is admitted:\n` +
+            `*Example:*\n` +
+            `\`GGH Rajahmundry\` or \`Apollo Hospital\``,
+        });
+        return true;
+      }
+
+      let reqId = session.request_id;
+      if (!reqId) {
+        const supabase = getSupabaseAdmin();
+        const { data: latestReq } = await supabase
+          .from('requests')
+          .select('id')
+          .eq('hospital_phone', senderPhone)
+          .order('created_at', { ascending: false })
+          .limit(1)
+          .single();
+        reqId = latestReq?.id;
+        if (reqId) session.request_id = reqId;
+      }
+
+      if (!reqId) {
+        session.step = 'awaiting_group';
+        await saveRequesterSession(session);
+        await sendWhatsAppText({
+          toE164: senderPhone,
+          text: `Please select or reply with the blood group needed first.`,
+        });
+        return true;
+      }
+
       return await triggerDonorOutreach({
         senderPhone,
         reqId,
         session,
-        patientName: details.patientName,
-        hospitalName: details.hospitalName,
+        patientName: pValidation.cleaned!,
+        hospitalName: hValidation.cleaned!,
         age: details.age || 30,
       });
     }
 
     // Hospital name was not in the single reply, ask for hospital name
-    session.patient_name = details.patientName;
+    session.patient_name = pValidation.cleaned;
     session.patient_age = details.age || 30;
     session.step = 'awaiting_hospital_name';
     await saveRequesterSession(session);
@@ -628,7 +1149,8 @@ export async function handleInboundRequesterWhatsApp(args: {
     await sendWhatsAppText({
       toE164: senderPhone,
       text:
-        `🏥 *Which Hospital is ${details.patientName} admitted in?*\n\n` +
+        `✅ Patient: *${pValidation.cleaned}* (${details.age || 30} yrs)\n\n` +
+        `🏥 *Which Hospital is ${pValidation.cleaned} admitted in?*\n\n` +
         `Reply with the hospital name (e.g. *GGH Rajahmundry* or *Apollo Hospital*):`,
     });
     return true;
@@ -636,7 +1158,23 @@ export async function handleInboundRequesterWhatsApp(args: {
 
   // 2c. Step: Awaiting Hospital Name
   if (session.step === 'awaiting_hospital_name') {
-    const hospitalName = rawInput.replace(/[,;].*$/, '').trim();
+    const rawHospital = rawInput.replace(/[,;].*$/, '').trim();
+    const hValidation = isValidHospitalName(rawHospital);
+
+    if (!hValidation.valid) {
+      const pName = session.patient_name || 'the patient';
+      await sendWhatsAppText({
+        toE164: senderPhone,
+        text:
+          `⚠️ *Invalid Hospital Name: "${rawHospital.slice(0, 30)}"*` +
+          `\n${hValidation.reason}\n\n` +
+          `Please reply with the real hospital or clinic name where ${pName} is admitted:\n` +
+          `*Example:*\n` +
+          `\`GGH Rajahmundry\` or \`Apollo Hospital\``,
+      });
+      return true;
+    }
+
     const patientName = session.patient_name || 'Emergency Patient';
     const age = session.patient_age || 30;
     let reqId = session.request_id;
@@ -665,7 +1203,7 @@ export async function handleInboundRequesterWhatsApp(args: {
       reqId,
       session,
       patientName,
-      hospitalName: hospitalName || 'Local Hospital',
+      hospitalName: hValidation.cleaned!,
       age,
     });
   }
@@ -675,6 +1213,69 @@ export async function handleInboundRequesterWhatsApp(args: {
     const parsedGroup = parseBloodGroup(rawInput.replace(/^group:/, ''));
     if (parsedGroup) {
       session.blood_group = parsedGroup;
+
+      // If location is ALREADY known (e.g. user shared pin earlier):
+      if (session.lat && session.lng) {
+        const banks = await getNearbyBloodBanks(session.lat, session.lng, parsedGroup);
+        const topBank = banks[0];
+        const userId = await getOrCreateRequesterUser(senderPhone);
+        const supabase = getSupabaseAdmin();
+
+        const { data: newRequest } = await supabase
+          .from('requests')
+          .insert({
+            requester_id: userId,
+            requester_name: 'Helpline Requester',
+            relation: 'family',
+            patient_first_name: 'Emergency Patient',
+            patient_age: 30,
+            reason: 'accident',
+            blood_group: parsedGroup,
+            component: 'whole_blood',
+            units_needed: 1,
+            urgency: 'now',
+            needed_by: new Date(Date.now() + 6 * 3600 * 1000).toISOString(),
+            hospital_name: topBank?.name || 'Government General Hospital',
+            hospital_area: session.location_name || 'Rajahmundry',
+            hospital_geo: `POINT(${session.lng} ${session.lat})`,
+            hospital_phone: senderPhone,
+            allow_compatible: true,
+            status: 'searching',
+            approved_up_to_km: 50,
+          })
+          .select()
+          .single();
+
+        if (newRequest) session.request_id = newRequest.id;
+        session.step = 'ready';
+        await saveRequesterSession(session);
+
+        const token = session.request_id ? generateRequestAccessToken(session.request_id) : '';
+        const liveUrl = session.request_id
+          ? `${env.PUBLIC_APP_URL}/r/${session.request_id}?token=${token}`
+          : `${env.PUBLIC_APP_URL}/en/need-blood`;
+
+        let bankSummary = '';
+        banks.slice(0, 2).forEach((b: any, idx: number) => {
+          const phone = Array.isArray(b.phones) && b.phones[0] ? b.phones[0] : 'Available';
+          bankSummary += `${idx + 1}. *${b.name}* (${Number(b.distance_km).toFixed(1)} km)\n   📞 ${phone}\n`;
+        });
+
+        await sendWhatsAppInteractive({
+          toE164: senderPhone,
+          bodyText:
+            `🏥 *Nearest Blood Centres Found (${parsedGroup}) near ${session.location_name}:*\n\n` +
+            bankSummary +
+            `\n👉 *View Live Blood Banks & Map:*\n${liveUrl}\n\n` +
+            `Would you like us to automatically call & message volunteer donors nearby?`,
+          buttons: [
+            { id: 'action:find_donors', title: '🚀 Find Donors Now' },
+            { id: 'group:O+', title: 'Change Blood Group' },
+          ],
+        });
+        return true;
+      }
+
       session.step = 'awaiting_location';
       await saveRequesterSession(session);
 
@@ -705,9 +1306,8 @@ export async function handleInboundRequesterWhatsApp(args: {
     return true;
   }
 
-  // 4. Step: Awaiting Location
+  // 4. Step: Awaiting Location (if location was not matched by resolveLocation above)
   if (session.step === 'awaiting_location') {
-    // Check if user replied with a blood group change instead
     const changeGroup = parseBloodGroup(rawInput.replace(/^group:/, ''));
     if (changeGroup) {
       session.blood_group = changeGroup;
@@ -719,108 +1319,33 @@ export async function handleInboundRequesterWhatsApp(args: {
       return true;
     }
 
-    const loc = await resolveLocation({ text, location });
-    if (!loc) {
-      await sendWhatsAppText({
-        toE164: senderPhone,
-        text:
-          `📍 *Location not recognized: "${rawInput}"*\n\n` +
-          `To show you the correct nearest blood banks, please:\n` +
-          `1. Tap the paperclip 📎 > *Location* to send your GPS pin, OR\n` +
-          `2. Reply with your City or District name (e.g. *Rajahmundry*, *Kakinada*, *Vijayawada*, *Visakhapatnam*, *Hyderabad*).`,
-      });
-      return true;
-    }
-
-    const bloodGroup = session.blood_group || 'O+';
-    session.lat = loc.lat;
-    session.lng = loc.lng;
-    session.location_name = loc.name;
-
-    // Fetch nearest blood banks
-    const banks = await getNearbyBloodBanks(loc.lat, loc.lng, bloodGroup);
-    const topBank = banks[0];
-
-    // Zero-OTP Request Creation: Authenticate requester via Caller Phone
-    const userId = await getOrCreateRequesterUser(senderPhone);
-    const supabase = getSupabaseAdmin();
-
-    const { data: newRequest, error: reqErr } = await supabase
-      .from('requests')
-      .insert({
-        requester_id: userId,
-        requester_name: 'Helpline Requester',
-        relation: 'family',
-        patient_first_name: 'Emergency Patient',
-        patient_age: 30,
-        reason: 'accident',
-        blood_group: bloodGroup,
-        component: 'whole_blood',
-        units_needed: 1,
-        urgency: 'now',
-        needed_by: new Date(Date.now() + 6 * 3600 * 1000).toISOString(),
-        hospital_name: topBank?.name || 'Government General Hospital',
-        hospital_area: loc.name,
-        hospital_geo: `POINT(${loc.lng} ${loc.lat})`,
-        hospital_phone: senderPhone,
-        allow_compatible: true,
-        status: 'searching',
-        approved_up_to_km: 50,
-      })
-      .select()
-      .single();
-
-    if (reqErr || !newRequest) {
-      console.error('[Helpline] Failed to insert emergency request:', reqErr);
-      await sendWhatsAppText({
-        toE164: senderPhone,
-        text: `⚠️ Error creating request. Please try again or open ${env.PUBLIC_APP_URL}/en/need-blood directly.`,
-      });
-      return false;
-    }
-
-    session.request_id = newRequest.id;
-    session.step = 'ready';
-    await saveRequesterSession(session);
-
-    const token = generateRequestAccessToken(newRequest.id);
-    const liveUrl = `${env.PUBLIC_APP_URL}/r/${newRequest.id}?token=${token}`;
-
-    // Format top 2 blood banks
-    let bankSummary = '';
-    banks.slice(0, 2).forEach((b: any, idx: number) => {
-      const phone = Array.isArray(b.phones) && b.phones[0] ? b.phones[0] : 'Available';
-      bankSummary += `${idx + 1}. *${b.name}* (${Number(b.distance_km).toFixed(1)} km)\n   📞 ${phone}\n`;
-    });
-
-    await sendWhatsAppInteractive({
+    await sendWhatsAppText({
       toE164: senderPhone,
-      bodyText:
-        `🏥 *Nearest Blood Centres Found (${bloodGroup}) near ${loc.name}:*\n\n` +
-        bankSummary +
-        `\n👉 *View Live Blood Banks & Map:*\n${liveUrl}\n\n` +
-        `Would you like us to automatically call & message volunteer donors nearby?`,
-      buttons: [
-        { id: 'action:find_donors', title: '🚀 Find Donors Now' },
-        { id: 'group:O+', title: 'Change Blood Group' },
-      ],
+      text:
+        `📍 *Location not recognized: "${rawInput}"*\n\n` +
+        `To show you the correct nearest blood banks, please:\n` +
+        `1. Tap the paperclip 📎 > *Location* to send your GPS pin, OR\n` +
+        `2. Reply with your City or District name (e.g. *Rajahmundry*, *Kakinada*, *Vijayawada*, *Visakhapatnam*, *Hyderabad*).`,
     });
-
     return true;
   }
 
   // 5. Handling at "ready" step: If user types patient details directly or changes group
   if (session.step === 'ready') {
     const details = parsePatientDetails(rawInput);
-    if (details.patientName && details.hospitalName && session.request_id) {
-      return await triggerDonorOutreach({
-        senderPhone,
-        reqId: session.request_id,
-        session,
-        patientName: details.patientName,
-        hospitalName: details.hospitalName,
-        age: details.age || 30,
-      });
+    const pValidation = isValidHumanName(details.patientName);
+    if (pValidation.valid && details.hospitalName) {
+      const hValidation = isValidHospitalName(details.hospitalName);
+      if (hValidation.valid && session.request_id) {
+        return await triggerDonorOutreach({
+          senderPhone,
+          reqId: session.request_id,
+          session,
+          patientName: pValidation.cleaned!,
+          hospitalName: hValidation.cleaned!,
+          age: details.age || 30,
+        });
+      }
     }
 
     const changeGroup = parseBloodGroup(rawInput.replace(/^group:/, ''));

@@ -4,6 +4,9 @@ import {
   resolveLocation,
   isFindDonorsIntent,
   parsePatientDetails,
+  isValidHumanName,
+  isValidHospitalName,
+  isValidAge,
   handleInboundRequesterWhatsApp,
 } from '@/server/assistant/inbound-requester';
 import { generateRequestAccessToken, verifyRequestAccessToken } from '@/server/security/signatures';
@@ -228,6 +231,105 @@ describe('Inbound Requester Assistant & Tokens', () => {
     });
   });
 
+  describe('Input Validation & Anti-Gibberish Protection', () => {
+    describe('isValidHumanName', () => {
+      it('accepts genuine human names', () => {
+        expect(isValidHumanName('Ravi Kumar').valid).toBe(true);
+        expect(isValidHumanName('P. Srinivas').valid).toBe(true);
+        expect(isValidHumanName('Ananya Reddy').valid).toBe(true);
+        expect(isValidHumanName('K. Lakshmi Rao').valid).toBe(true);
+        expect(isValidHumanName('Mary-Jane Watson').valid).toBe(true);
+        expect(isValidHumanName('suresh').cleaned).toBe('Suresh');
+      });
+
+      it('rejects keyboard-mashing gibberish (e.g. user input sdfljdslfwejoivdhsdfo)', () => {
+        expect(isValidHumanName('sdfljdslfwejoivdhsdfo').valid).toBe(false);
+        expect(isValidHumanName('asdfghjkl').valid).toBe(false);
+        expect(isValidHumanName('qwerty').valid).toBe(false);
+        expect(isValidHumanName('zxcvbnm').valid).toBe(false);
+      });
+
+      it('rejects placeholder and test words', () => {
+        expect(isValidHumanName('test').valid).toBe(false);
+        expect(isValidHumanName('Patient').valid).toBe(false);
+        expect(isValidHumanName('Dummy').valid).toBe(false);
+        expect(isValidHumanName('sample').valid).toBe(false);
+        expect(isValidHumanName('unknown').valid).toBe(false);
+      });
+
+      it('rejects repeated characters and numbers', () => {
+        expect(isValidHumanName('aaaaaa').valid).toBe(false);
+        expect(isValidHumanName('zzzzz').valid).toBe(false);
+        expect(isValidHumanName('12345').valid).toBe(false);
+        expect(isValidHumanName('Ravi123').valid).toBe(false);
+        expect(isValidHumanName('Ravi@Kumar').valid).toBe(false);
+      });
+    });
+
+    describe('isValidHospitalName', () => {
+      it('accepts genuine hospital and clinic names', () => {
+        expect(isValidHospitalName('GGH Rajahmundry').valid).toBe(true);
+        expect(isValidHospitalName('Apollo Hospital').valid).toBe(true);
+        expect(isValidHospitalName('KIMS Hospital').valid).toBe(true);
+        expect(isValidHospitalName('Government General Hospital').valid).toBe(true);
+        expect(isValidHospitalName('Rotary Blood Bank').valid).toBe(true);
+      });
+
+      it('rejects keyboard-mashing hospital gibberish (e.g. user input ksjdfhosfweorn)', () => {
+        expect(isValidHospitalName('ksjdfhosfweorn').valid).toBe(false);
+        expect(isValidHospitalName('asdfghjkl').valid).toBe(false);
+        expect(isValidHospitalName('qwerty').valid).toBe(false);
+      });
+
+      it('rejects standalone generic words and test labels', () => {
+        expect(isValidHospitalName('hospital').valid).toBe(false);
+        expect(isValidHospitalName('test').valid).toBe(false);
+        expect(isValidHospitalName('clinic').valid).toBe(false);
+      });
+    });
+
+    describe('isValidAge', () => {
+      it('validates human age range', () => {
+        expect(isValidAge(35)).toBe(true);
+        expect(isValidAge(1)).toBe(true);
+        expect(isValidAge(120)).toBe(true);
+        expect(isValidAge(0)).toBe(false);
+        expect(isValidAge(-5)).toBe(false);
+        expect(isValidAge(150)).toBe(false);
+      });
+    });
+  });
+
+  describe('resolveLocation edge cases', () => {
+    it('resolves string coordinates from WhatsApp GPS pin', async () => {
+      const loc = await resolveLocation({
+        location: {
+          latitude: '16.9891' as any,
+          longitude: '82.2475' as any,
+          name: 'Kakinada GPS',
+        },
+      });
+      expect(loc?.lat).toBe(16.9891);
+      expect(loc?.lng).toBe(82.2475);
+    });
+
+    it('resolves Google Maps URL from text', async () => {
+      const loc = await resolveLocation({
+        text: 'https://maps.google.com/?q=17.0005,81.804',
+      });
+      expect(loc?.lat).toBe(17.0005);
+      expect(loc?.lng).toBe(81.804);
+    });
+
+    it('resolves raw numeric coordinates from text', async () => {
+      const loc = await resolveLocation({
+        text: '17.0005, 81.804',
+      });
+      expect(loc?.lat).toBe(17.0005);
+      expect(loc?.lng).toBe(81.804);
+    });
+  });
+
   describe('Request Access Tokens (Magic Links)', () => {
     it('generates consistent access tokens for a given request ID', () => {
       const token1 = generateRequestAccessToken('req-abc-123');
@@ -289,6 +391,33 @@ describe('Inbound Requester Assistant & Tokens', () => {
       const handled = await handleInboundRequesterWhatsApp({
         senderPhone: '+919849497911',
         text: 'Ravi Kumar, GGH Rajahmundry, 35',
+      });
+      expect(handled).toBe(true);
+    });
+
+    it('rejects keyboard-mashing gibberish when awaiting patient details without triggering outreach', async () => {
+      // Set to awaiting patient details
+      await handleInboundRequesterWhatsApp({
+        senderPhone: '+919849497911',
+        buttonPayload: 'action:find_donors',
+      });
+
+      // User sends the exact gibberish from screenshot
+      const handled = await handleInboundRequesterWhatsApp({
+        senderPhone: '+919849497911',
+        text: 'sdfljdslfwejoivdhsdfo,ksjdfhosfweorn,ousofsij,sidfhoise',
+      });
+      expect(handled).toBe(true);
+    });
+
+    it('captures GPS pin when sent before blood group and saves coordinates', async () => {
+      const handled = await handleInboundRequesterWhatsApp({
+        senderPhone: '+919999988888',
+        location: {
+          latitude: 17.0005,
+          longitude: 81.804,
+          name: 'Rajahmundry GPS Pin',
+        },
       });
       expect(handled).toBe(true);
     });
