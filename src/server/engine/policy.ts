@@ -38,8 +38,33 @@ export async function recomputeDonorState(donorId: string): Promise<string> {
     return 'deleted';
   }
 
+  let p = privateRes.data;
+  // Self-heal: If donor_private is missing or phone_e164 is not set, resolve from auth.users
+  if (!p || !p.phone_e164) {
+    try {
+      const { data: authUser } = await supabase.auth.admin.getUserById(donorId);
+      if (authUser?.user?.phone) {
+        const raw = authUser.user.phone.trim();
+        const formatted = raw.startsWith('+') ? raw : `+${raw}`;
+        const { data: upserted } = await supabase
+          .from('donor_private')
+          .upsert({
+            donor_id: donorId,
+            phone_e164: formatted,
+            whatsapp_e164: formatted,
+          })
+          .select()
+          .single();
+        if (upserted) {
+          p = upserted;
+        }
+      }
+    } catch (err) {
+      console.warn('[recomputeDonorState] Could not auto-populate donor_private:', err);
+    }
+  }
+
   const d = donorRes.data;
-  const p = privateRes.data;
   const consents = (consentsRes.data || []).map((c) => c.type);
   const health = healthRes.data;
   const hasLocation = !!locationRes.data?.home_geo;

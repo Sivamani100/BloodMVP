@@ -57,11 +57,14 @@ export async function POST(
           languages: data.languages,
         });
 
-        // Initialize donor_private with user's phone if missing
+        // Initialize donor_private with user's phone if missing (guaranteeing valid E.164 with +)
         if (user.phone) {
+          const raw = user.phone.trim();
+          const formatted = raw.startsWith('+') ? raw : `+${raw}`;
           await adminClient.from('donor_private').upsert({
             donor_id: user.id,
-            phone_e164: user.phone,
+            phone_e164: formatted,
+            whatsapp_e164: formatted,
           });
         }
         break;

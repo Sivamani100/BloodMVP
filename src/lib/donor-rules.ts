@@ -84,7 +84,8 @@ export function checkActivation(input: DonorValidationInput): ActivationChecklis
   if (!ageOk) missingReasons.push('age_out_of_bounds');
   if (!weightOk) missingReasons.push('weight_under_45');
   if (!phoneVerified) missingReasons.push('phone_not_verified');
-  if (!emailVerified) missingReasons.push('email_not_verified');
+  // For SMS/WhatsApp helpline donors, mobile phone is primary. Email is optional.
+  if (!phoneVerified && !emailVerified) missingReasons.push('email_not_verified');
   if (!consentsComplete) missingReasons.push('consents_incomplete');
   if (!healthOk) missingReasons.push('health_check_pending_or_blocked');
   if (!bloodGroupKnown) missingReasons.push('blood_group_unknown');
